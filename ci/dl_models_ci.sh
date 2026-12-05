@@ -83,6 +83,12 @@ fetch "$HF/Tongyi-MAI/Z-Image-Turbo/resolve/main/text_encoder/model-00003-of-000
       "$Z/text_encoder/model-00003-of-00003.safetensors" 99630640 || exit 1
 fetch "$HF/Tongyi-MAI/Z-Image-Turbo/resolve/main/model_index.json" \
       "$Z/model_index.json" 467 || exit 1
+# Fix 2026-12-06 (I1T round 17): ai-toolkit's single-checkpoint load
+# requires config.json at the root of the extras dir
+# (/opt/muse_models/Z-Image-Turbo). The transformer's own config
+# (upstream transformer/config.json) is that file.
+fetch "$HF/Tongyi-MAI/Z-Image-Turbo/resolve/main/transformer/config.json" \
+      "$Z/config.json" 473 || exit 1
 fetch "$HF/Tongyi-MAI/Z-Image-Turbo/resolve/main/scheduler/scheduler_config.json" \
       "$Z/scheduler/scheduler_config.json" 173 || exit 1
 fetch "$HF/Tongyi-MAI/Z-Image-Turbo/resolve/main/text_encoder/config.json" \

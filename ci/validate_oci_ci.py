@@ -24,6 +24,10 @@ EXPECTED = [
      "opt/muse_models/z_image_de_turbo_v1_bf16.safetensors"),
     ("models/Z-Image-Turbo/model_index.json",
      "opt/muse_models/Z-Image-Turbo/model_index.json"),
+    # Fix 2026-12-06 (I1T round 17): transformer config as the
+    # extras-dir root config.json (must match assemble_oci_ci.py).
+    ("models/Z-Image-Turbo/config.json",
+     "opt/muse_models/Z-Image-Turbo/config.json"),
     ("models/Z-Image-Turbo/scheduler/scheduler_config.json",
      "opt/muse_models/Z-Image-Turbo/scheduler/scheduler_config.json"),
     ("models/Z-Image-Turbo/text_encoder/config.json",
