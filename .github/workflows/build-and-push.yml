@@ -1,0 +1,116 @@
+name: build-and-push-i1t-baked
+
+# Builds the i1t-baked OCI image (base comfyui-api + I1T model set) on a
+# GitHub-hosted standard runner and pushes it to ghcr as a PUBLIC package.
+# No docker daemon is used: the image is assembled as an OCI layout by
+# ci/assemble_oci_ci.py and pushed with skopeo.
+#
+# Place this bundle at a repository root:
+#   .github/workflows/build-and-push.yml  (this file)
+#   ci/                                   (scripts)
+# then run it manually from the Actions tab (workflow_dispatch).
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "ghcr tag to push"
+        required: true
+        default: "latest"
+
+permissions:
+  contents: read
+  packages: write   # GITHUB_TOKEN pushes to ghcr; no PAT needed
+
+env:
+  CI_WORKDIR: ${{ github.workspace }}
+  IMAGE_NAME: i1t-baked
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space (standard runner lottery countermeasure)
+        # The guaranteed free space on a standard runner is only 14 GB,
+        # but the assembly peaks at ~57 GB. Public-repo runners usually
+        # start with ~90 GB free; removing preinstalled toolchains adds
+        # ~30 GB more. If a run still dies with "No space left", simply
+        # re-run the job: the next runner often has more free space.
+        # Alternative/complement: easimon/maximize-build-space@master
+        # (LVM merge of root + temp disks, ~60+ GB workspace).
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+
+      - name: Report disk space
+        run: df -h
+
+      - name: Install skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+
+      - name: Fetch base image blobs (ghcr, anonymous pull)
+        run: bash ci/fetch_blobs_ci.sh
+
+      - name: Download model set (Hugging Face)
+        run: bash ci/dl_models_ci.sh
+
+      - name: Assemble OCI layout
+        run: |
+          python3 ci/assemble_oci_ci.py \
+            --workdir "$CI_WORKDIR" \
+            --base-dir oci-base \
+            --out-dir final-oci-ci
+
+      - name: Validate OCI layout (structure + content hashes)
+        run: |
+          python3 ci/validate_oci_ci.py \
+            --workdir "$CI_WORKDIR" \
+            --layout final-oci-ci
+
+      - name: Layer size report / Salad cap guard
+        run: |
+          python3 - <<'PYEOF'
+          import json, os
+          idx = json.load(open('final-oci-ci/index.json'))
+          sha = idx['manifests'][0]['digest'].split(':')[1]
+          man = json.load(open(f'final-oci-ci/blobs/sha256/{sha}'))
+          sizes = [l['size'] for l in man['layers']]
+          total, mx = sum(sizes), max(sizes)
+          print(f'total compressed: {total/1e9:.2f} GB (Salad cap 35 GB)')
+          print(f'max layer:        {mx/1e9:.3f} GB')
+          assert total <= 35_000_000_000, 'exceeds Salad 35 GB cap'
+          if mx > 9_500_000_000:
+              print('::warning::max layer is close to the (unconfirmed) '
+                    '10 GB/layer ghcr limit - see ci/SPLIT_NOTES.md')
+          PYEOF
+
+      - name: Login to ghcr (GITHUB_TOKEN)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            skopeo login ghcr.io \
+              -u "${{ github.actor }}" --password-stdin
+
+      - name: Push to ghcr
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          skopeo copy --all \
+            "oci:final-oci-ci:i1t-baked:dev" \
+            "docker://ghcr.io/${OWNER}/${IMAGE_NAME}:${{ inputs.image_tag }}"
+
+      - name: Make the package public (first push only)
+        run: |
+          echo "If this was the first push, set the package visibility to"
+          echo "Public once: GitHub repo/org -> Packages -> ${IMAGE_NAME}"
+          echo "-> Package settings -> Danger Zone -> Change visibility."
+          echo "Salad pulls public images without credentials."
